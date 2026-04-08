@@ -1107,6 +1107,44 @@ def random_search(
         return []
 
 
+def on_gallery_select(evt: gr.SelectData, current_gallery):
+    """Track which image was selected in the gallery."""
+    if evt.index is not None and current_gallery and evt.index < len(current_gallery):
+        return current_gallery[evt.index][0]  # Return the file path
+    return None
+
+
+def handle_delete_image(selected_image_path, current_gallery, chroma_client):
+    """Delete the selected image from filesystem and ChromaDB, update gallery."""
+    if not selected_image_path:
+        gr.Warning("No image selected. Click an image in the gallery first.")
+        return current_gallery, None
+
+    abs_path = os.path.abspath(selected_image_path)
+
+    # Delete from filesystem
+    if os.path.exists(abs_path):
+        os.remove(abs_path)
+    else:
+        gr.Warning(f"File not found: {os.path.basename(abs_path)}")
+        return current_gallery, None
+
+    # Delete from ChromaDB
+    if chroma_client:
+        try:
+            collection = chroma_client.get_collection("images")
+            collection.delete(ids=[abs_path])
+        except Exception as e:
+            print(f"Error removing image from DB: {e}")
+
+    # Update gallery - remove the deleted image
+    updated_gallery = [
+        (p, c) for p, c in current_gallery if os.path.abspath(p) != abs_path
+    ]
+    gr.Info(f"Deleted: {os.path.basename(abs_path)}")
+    return updated_gallery, None
+
+
 def clear_search_and_gallery():
     """Clears the search query textbox, image input, and the results gallery."""
     return "", None, []
@@ -1120,6 +1158,23 @@ css_gallary = """
 /* Hide the caption on the thumbnail grid */
 #gallery .caption-label {
     display: none !important;
+}
+
+/* Style the delete button in the lightbox toolbar */
+.locallens-delete-btn {
+    background: none !important;
+    border: none !important;
+    cursor: pointer !important;
+    padding: 4px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    color: inherit !important;
+    opacity: 0.8 !important;
+}
+.locallens-delete-btn:hover {
+    opacity: 1 !important;
+    color: #e74c3c !important;
 }
 """
 
@@ -1148,6 +1203,47 @@ function() {
 
         footer.parentNode.insertBefore(newContent, footer);
     }
+
+    // Inject a delete button into the Gradio Gallery lightbox toolbar
+    const trashSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
+
+    function injectDeleteButton() {
+        const gallery = document.getElementById('gallery');
+        if (!gallery) return;
+
+        // Look for the lightbox icon-button container inside the gallery preview
+        const iconBtnContainers = gallery.querySelectorAll('.icon-buttons, .icon-button-group, .preview .buttons');
+        iconBtnContainers.forEach(container => {
+            if (container.querySelector('.locallens-delete-btn')) return;
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'locallens-delete-btn';
+            deleteBtn.innerHTML = trashSvg;
+            deleteBtn.title = 'Delete image from disk';
+            deleteBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                if (confirm('Are you sure you want to permanently delete this image from your filesystem?')) {
+                    const hiddenBtn = document.querySelector('#hidden_delete_trigger button');
+                    if (hiddenBtn) hiddenBtn.click();
+                }
+            });
+
+            // Insert before the last button (close button)
+            const buttons = container.querySelectorAll('button');
+            if (buttons.length > 0) {
+                container.insertBefore(deleteBtn, buttons[buttons.length - 1]);
+            } else {
+                container.appendChild(deleteBtn);
+            }
+        });
+    }
+
+    // Use MutationObserver to detect when the lightbox opens
+    const observer = new MutationObserver(() => {
+        injectDeleteButton();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
 }
 """
 
@@ -1309,6 +1405,16 @@ if __name__ == "__main__":
                     show_label=True,
                     elem_id="gallery",
                 )
+                delete_image_button = gr.Button(
+                    "Delete Selected Image",
+                    variant="stop",
+                    elem_id="delete_image_btn",
+                )
+                hidden_delete_trigger = gr.Button(
+                    visible=False, elem_id="hidden_delete_trigger"
+                )
+
+        selected_image_state = gr.State(None)
 
         load_outputs = [
             active_model_path_state,
@@ -1482,6 +1588,28 @@ if __name__ == "__main__":
             fn=clear_search_and_gallery,
             inputs=[],
             outputs=[query_textbox, query_image_input, results_gallery],
+        )
+
+        # Track which image is selected in the gallery
+        results_gallery.select(
+            fn=on_gallery_select,
+            inputs=[results_gallery],
+            outputs=[selected_image_state],
+        )
+
+        # Delete image handlers (visible button and hidden trigger from lightbox JS)
+        delete_inputs = [selected_image_state, results_gallery, chroma_client_state]
+        delete_outputs = [results_gallery, selected_image_state]
+
+        delete_image_button.click(
+            fn=handle_delete_image,
+            inputs=delete_inputs,
+            outputs=delete_outputs,
+        )
+        hidden_delete_trigger.click(
+            fn=handle_delete_image,
+            inputs=delete_inputs,
+            outputs=delete_outputs,
         )
 
     # Gradio requires explicit permission to pass file paths to the gallery.
