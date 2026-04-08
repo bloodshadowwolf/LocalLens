@@ -1107,27 +1107,28 @@ def random_search(
         return []
 
 
-def on_gallery_select(evt: gr.SelectData, current_gallery):
-    """Track which image was selected in the gallery."""
-    if evt.index is not None and current_gallery and evt.index < len(current_gallery):
-        return current_gallery[evt.index][0]  # Return the file path
+def on_gallery_select(evt: gr.SelectData, gallery_paths):
+    """Track which image was selected in the gallery using stored original paths."""
+    if evt.index is not None and gallery_paths and evt.index < len(gallery_paths):
+        return gallery_paths[evt.index][0]  # Return the original absolute file path
     return None
 
 
-def handle_delete_image(selected_image_path, current_gallery, chroma_client):
+def handle_delete_image(selected_image_path, gallery_paths, chroma_client):
     """Delete the selected image from filesystem and ChromaDB, update gallery."""
     if not selected_image_path:
         gr.Warning("No image selected. Click an image in the gallery first.")
-        return current_gallery, None
+        return gallery_paths, gallery_paths, None
 
     abs_path = os.path.abspath(selected_image_path)
 
     # Delete from filesystem
     if os.path.exists(abs_path):
         os.remove(abs_path)
+        print(f"Deleted file: {abs_path}")
     else:
         gr.Warning(f"File not found: {os.path.basename(abs_path)}")
-        return current_gallery, None
+        return gallery_paths, gallery_paths, None
 
     # Delete from ChromaDB
     if chroma_client:
@@ -1139,10 +1140,10 @@ def handle_delete_image(selected_image_path, current_gallery, chroma_client):
 
     # Update gallery - remove the deleted image
     updated_gallery = [
-        (p, c) for p, c in current_gallery if os.path.abspath(p) != abs_path
+        (p, c) for p, c in gallery_paths if os.path.abspath(p) != abs_path
     ]
     gr.Info(f"Deleted: {os.path.basename(abs_path)}")
-    return updated_gallery, None
+    return updated_gallery, updated_gallery, None
 
 
 def clear_search_and_gallery():
@@ -1157,6 +1158,11 @@ css_gallary = """
 
 /* Hide the caption on the thumbnail grid */
 #gallery .caption-label {
+    display: none !important;
+}
+
+/* Hide the trigger button used by the lightbox JS */
+#hidden_delete_trigger {
     display: none !important;
 }
 
@@ -1404,10 +1410,11 @@ if __name__ == "__main__":
                     elem_id="delete_image_btn",
                 )
                 hidden_delete_trigger = gr.Button(
-                    visible=False, elem_id="hidden_delete_trigger"
+                    elem_id="hidden_delete_trigger",
                 )
 
         selected_image_state = gr.State(None)
+        gallery_paths_state = gr.State([])
 
         load_outputs = [
             active_model_path_state,
@@ -1525,8 +1532,11 @@ if __name__ == "__main__":
             show_progress="full",
         )
 
+        def find_duplicates_and_store(*args):
+            results = handle_find_duplicates(*args)
+            return results, results
         find_duplicates_button.click(
-            fn=handle_find_duplicates,
+            fn=find_duplicates_and_store,
             inputs=[
                 duplicate_folder_dropdown,
                 duplicate_threshold_slider,
@@ -1541,7 +1551,7 @@ if __name__ == "__main__":
                 initial_n_results_slider,
                 indexed_folders_display,
             ],
-            outputs=[results_gallery],
+            outputs=[results_gallery, gallery_paths_state],
             show_progress="full",
         )
 
@@ -1564,8 +1574,18 @@ if __name__ == "__main__":
             active_folder_dropdown,
         ]
 
-        query_textbox.submit(fn=search, inputs=search_inputs, outputs=[results_gallery])
-        search_button.click(fn=search, inputs=search_inputs, outputs=[results_gallery])
+        # Sync gallery_paths_state whenever search results change
+        def search_and_store(*args):
+            results = search(*args)
+            return results, results
+        query_textbox.submit(
+            fn=search_and_store, inputs=search_inputs,
+            outputs=[results_gallery, gallery_paths_state],
+        )
+        search_button.click(
+            fn=search_and_store, inputs=search_inputs,
+            outputs=[results_gallery, gallery_paths_state],
+        )
 
         random_search_inputs = [
             initial_n_results_slider,
@@ -1573,8 +1593,12 @@ if __name__ == "__main__":
             indexed_folders_display,
             active_folder_dropdown,
         ]
+        def random_search_and_store(*args):
+            results = random_search(*args)
+            return results, results
         feeling_lucky_button.click(
-            fn=random_search, inputs=random_search_inputs, outputs=[results_gallery]
+            fn=random_search_and_store, inputs=random_search_inputs,
+            outputs=[results_gallery, gallery_paths_state],
         )
 
         clear_button.click(
@@ -1583,16 +1607,16 @@ if __name__ == "__main__":
             outputs=[query_textbox, query_image_input, results_gallery],
         )
 
-        # Track which image is selected in the gallery
+        # Track which image is selected in the gallery (using stored original paths)
         results_gallery.select(
             fn=on_gallery_select,
-            inputs=[results_gallery],
+            inputs=[gallery_paths_state],
             outputs=[selected_image_state],
         )
 
         # Delete image handlers (visible button and hidden trigger from lightbox JS)
-        delete_inputs = [selected_image_state, results_gallery, chroma_client_state]
-        delete_outputs = [results_gallery, selected_image_state]
+        delete_inputs = [selected_image_state, gallery_paths_state, chroma_client_state]
+        delete_outputs = [results_gallery, gallery_paths_state, selected_image_state]
 
         delete_image_button.click(
             fn=handle_delete_image,
