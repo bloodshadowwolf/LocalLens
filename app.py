@@ -1160,20 +1160,12 @@ css_gallary = """
     display: none !important;
 }
 
-/* Style the delete button in the lightbox toolbar */
+/* Style the delete button in the lightbox toolbar to match Gradio's icon-button */
 .locallens-delete-btn {
-    background: none !important;
-    border: none !important;
     cursor: pointer !important;
-    padding: 4px !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    color: inherit !important;
-    opacity: 0.8 !important;
+    color: var(--body-text-color) !important;
 }
 .locallens-delete-btn:hover {
-    opacity: 1 !important;
     color: #e74c3c !important;
 }
 """
@@ -1205,19 +1197,20 @@ function() {
     }
 
     // Inject a delete button into the Gradio Gallery lightbox toolbar
-    const trashSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
+    const trashSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
 
     function injectDeleteButton() {
         const gallery = document.getElementById('gallery');
         if (!gallery) return;
 
-        // Look for the lightbox icon-button container inside the gallery preview
-        const iconBtnContainers = gallery.querySelectorAll('.icon-buttons, .icon-button-group, .preview .buttons');
+        // Gradio 5.x Gallery uses 'icon-button-wrapper' for the toolbar
+        // and 'icon-button' for individual buttons in the preview/lightbox
+        const iconBtnContainers = gallery.querySelectorAll('.icon-button-wrapper');
         iconBtnContainers.forEach(container => {
             if (container.querySelector('.locallens-delete-btn')) return;
 
             const deleteBtn = document.createElement('button');
-            deleteBtn.className = 'locallens-delete-btn';
+            deleteBtn.className = 'icon-button locallens-delete-btn';
             deleteBtn.innerHTML = trashSvg;
             deleteBtn.title = 'Delete image from disk';
             deleteBtn.addEventListener('click', (e) => {
@@ -1229,8 +1222,8 @@ function() {
                 }
             });
 
-            // Insert before the last button (close button)
-            const buttons = container.querySelectorAll('button');
+            // Insert before the last button (close/X button)
+            const buttons = container.querySelectorAll(':scope > button, :scope > .icon-button');
             if (buttons.length > 0) {
                 container.insertBefore(deleteBtn, buttons[buttons.length - 1]);
             } else {
